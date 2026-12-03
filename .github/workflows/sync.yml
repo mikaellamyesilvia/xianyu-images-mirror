@@ -2,7 +2,7 @@ name: Sync Xianyu Images to GHCR
 
 on:
   schedule:
-    - cron: '17 */4 * * *'
+    - cron: '17 19 * * *'
   workflow_dispatch:
 
 concurrency:
