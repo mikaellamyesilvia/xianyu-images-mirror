@@ -16,7 +16,17 @@ permissions:
 jobs:
   sync:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - xianyu-frontend:latest
+          - xianyu-backend-web:latest
+          - xianyu-websocket:latest
+          - xianyu-scheduler:latest
+          - xianyu-mysql:8.0
+          - xianyu-redis:7-alpine
     steps:
       - name: Install crane
         run: |
@@ -24,26 +34,20 @@ jobs:
           echo "0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0  /tmp/crane.tar.gz" | sha256sum -c -
           tar -xzf /tmp/crane.tar.gz -C /usr/local/bin crane
           rm -f /tmp/crane.tar.gz
-          crane version
 
       - name: Login to GHCR
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" | crane auth login ghcr.io -u "${{ github.actor }}" --password-stdin
 
-      - name: Sync changed linux/amd64 images
+      - name: Sync linux/amd64 image if changed
         env:
           OWNER: ${{ github.repository_owner }}
+          IMG: ${{ matrix.image }}
         run: |
           set -euo pipefail
           OWNER_LC="$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')"
-          IMAGES=(
-            "xianyu-frontend:latest"
-            "xianyu-backend-web:latest"
-            "xianyu-websocket:latest"
-            "xianyu-scheduler:latest"
-            "xianyu-mysql:8.0"
-            "xianyu-redis:7-alpine"
-          )
+          src="registry.cn-shanghai.aliyuncs.com/zhinian-software/$IMG"
+          dst="ghcr.io/${OWNER_LC}/$IMG"
 
           retry() {
             local attempt=1 max=3
@@ -56,17 +60,13 @@ jobs:
             done
           }
 
-          for img in "${IMAGES[@]}"; do
-            src="registry.cn-shanghai.aliyuncs.com/zhinian-software/$img"
-            dst="ghcr.io/${OWNER_LC}/$img"
-            src_digest="$(retry crane digest --platform linux/amd64 "$src")"
-            dst_digest="$(crane digest "$dst" 2>/dev/null || true)"
-            echo "[$img] src=$src_digest dst=${dst_digest:-<none>}"
-            if [ "$src_digest" = "$dst_digest" ] && [ -n "$dst_digest" ]; then
-              echo "[$img] up-to-date, skipping."
-              continue
-            fi
-            echo "[$img] syncing linux/amd64 -> $dst"
-            retry crane copy --platform linux/amd64 "$src" "$dst"
-            echo "[$img] synced."
-          done
+          src_digest="$(retry crane digest --platform linux/amd64 "$src")"
+          dst_digest="$(crane digest "$dst" 2>/dev/null || true)"
+          echo "[$IMG] src=$src_digest dst=${dst_digest:-<none>}"
+          if [ "$src_digest" = "$dst_digest" ] && [ -n "$dst_digest" ]; then
+            echo "[$IMG] up-to-date, skipping."
+            exit 0
+          fi
+          echo "[$IMG] syncing linux/amd64 -> $dst"
+          retry crane copy --platform linux/amd64 "$src" "$dst"
+          echo "[$IMG] synced."
